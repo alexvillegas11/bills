@@ -342,6 +342,7 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 <div class="ov" id="reqOv"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="reqTitle">
 <div class="grab"></div>
 <div class="shd"><span></span><h2 id="reqTitle">Remind</h2><button class="circ" data-close aria-label="Close">×</button></div>
+<div class="seg2" id="langSeg" role="group" aria-label="Message language"><button data-l="es" aria-pressed="true">Español</button><button data-l="en" aria-pressed="false">English</button></div>
 <textarea class="msg" id="reqMsg" rows="9" spellcheck="false" aria-label="Message to send" style="width:100%;font:inherit;color:inherit;resize:vertical;min-height:220px"></textarea>
 <p class="small" id="reqTo"></p>
 <label id="attachRow" hidden style="display:flex;gap:10px;align-items:center;margin:12px 0 0;font-weight:600"><input type="checkbox" id="attachPh" checked style="width:22px;height:22px;accent-color:var(--vio)"><span id="attachN">Attach the bill photo</span></label>
@@ -734,7 +735,7 @@ function drawSend() {
   }).join('');
 }
 $('#textAll').onclick = () => { const b = S.bills.find(x => x.id === ed.id); if (b) groupReq(b); };
-$('#copyAll').onclick = async () => { const b = S.bills.find(x => x.id === ed.id); if (!b) return; const sh = shares(b); const txt = b.who.filter(id => !b.paid[id]).map(id => person(id).name + ':\n' + reqText(person(id), [[b, sh[id]]])).join('\n\n'); showReq(txt, [], 'everyone', null); };
+$('#copyAll').onclick = async () => { const b = S.bills.find(x => x.id === ed.id); if (!b) return; const sh = shares(b); const txt = L => b.who.filter(id => !b.paid[id]).map(id => person(id).name + ':\n' + reqText(person(id), [[b, sh[id]]], L)).join('\n\n'); showReq(txt, [], 'everyone', null, [b]); };
 $('#edDone').onclick = () => hide($('#edOv'));
 $('#delBill').onclick = () => { const id = ed.id; change(() => { S.bills = S.bills.filter(b => b.id !== id); }, 'Bill deleted'); hide($('#edOv')); };
 
@@ -785,31 +786,33 @@ async function scanItem(id) {
 $('#addBill').onclick = () => openEditor(null, 1);
 
 /* ---------- requests ---------- */
-const fdateEs = s => pd(s).toLocaleDateString('es-US', {day: 'numeric', month: 'long'});
-/* Short Spanish request texts. The Apple Pay line carries only the dollar amount,
-   so iMessage underlines it and one tap opens Apple Cash with that amount. */
+const LANG = () => S.me.lang === 'en' ? 'en' : 'es';
+const TXT = {
+  es: {bill: 'Factura', bills: 'Facturas', total: 'Total', per: 'Monto por persona', date: 'Fecha', toPay: 'Total a pagar', pending: 'Facturas pendientes', house: 'Facturas de la casa', venmo: 'Paga con Venmo', cashapp: 'Paga con Cash App', paypal: 'Paga con PayPal', cash: 'Efectivo', loc: 'es-US'},
+  en: {bill: 'Bill', bills: 'Bills', total: 'Total', per: 'Amount per person', date: 'Due', toPay: 'Total to pay', pending: 'Pending bills', house: 'House bills', venmo: 'Pay with Venmo', cashapp: 'Pay with Cash App', paypal: 'Pay with PayPal', cash: 'Cash', loc: 'en-US'},
+};
+const fdateL = (s, L) => pd(s).toLocaleDateString(TXT[L].loc, {day: 'numeric', month: 'long'});
 /* (828) 962-0226 style for US numbers; emails and anything else stay as typed. */
 const fmtPhone = v => { const t = String(v || '').trim(); if (t.includes('@')) return t; const d = t.replace(/\D/g, ''); const n = d.length === 11 && d[0] === '1' ? d.slice(1) : d; return n.length === 10 ? `(${n.slice(0,3)}) ${n.slice(3,6)}-${n.slice(6)}` : t; };
-function payLines(amt, note) {
-  const L = [], a = amt ? money(amt) : '';
-  if (S.me.apple && a) L.push(`Paga con Apple Pay: ${a}`);
-  if (S.me.zelle) L.push(`Paga con Zelle: ${fmtPhone(S.me.zelle)}`);
-  const n = encodeURIComponent(note);
-  if (S.me.venmo && amt) L.push(`Paga con Venmo: https://venmo.com/${encodeURIComponent(S.me.venmo.replace(/^@/, ''))}?txn=pay&amount=${plain(amt)}&note=${n}`);
-  if (S.me.cashapp && amt) L.push(`Paga con Cash App: https://cash.app/$${encodeURIComponent(S.me.cashapp.replace(/^\$/, ''))}/${plain(amt)}`);
-  if (S.me.paypal && amt) L.push(`Paga con PayPal: https://paypal.me/${encodeURIComponent(S.me.paypal)}/${plain(amt)}`);
-  if (S.me.cash) L.push(`Efectivo: ${S.me.cash}`);
-  return L.join('\n');
+/* Totals are written without "$" on purpose: in iMessage only a "$" amount is tappable for Apple Pay,
+   so the one amount people can tap is what they owe. Apple Pay and Zelle need no extra lines. */
+function payLines(amt, note, L) {
+  const T = TXT[L], out = [], n = encodeURIComponent(note);
+  if (S.me.venmo && amt) out.push(`${T.venmo}: https://venmo.com/${encodeURIComponent(S.me.venmo.replace(/^@/, ''))}?txn=pay&amount=${plain(amt)}&note=${n}`);
+  if (S.me.cashapp && amt) out.push(`${T.cashapp}: https://cash.app/$${encodeURIComponent(S.me.cashapp.replace(/^\$/, ''))}/${plain(amt)}`);
+  if (S.me.paypal && amt) out.push(`${T.paypal}: https://paypal.me/${encodeURIComponent(S.me.paypal)}/${plain(amt)}`);
+  if (S.me.cash) out.push(`${T.cash}: ${S.me.cash}`);
+  return out.length ? '\n' + out.join('\n') : '';
 }
-/* Bill totals are written without "$" so the only tappable amount in iMessage is the one each person owes. */
-const billHead = b => b.items && b.items.length > 1 ? `Facturas:\n${b.items.map(it => `${it.name}: ${money(it.amount)}`).join('\n')}\nTotal: ${money(b.amount)}` : `Factura: ${b.name}\nTotal: ${money(b.amount)}`;
-function reqText(p, items) {
-  const tot = items.reduce((a,[,amt]) => a + amt, 0);
+const num = c => (c / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const billHead = (b, L) => { const T = TXT[L]; return b.items && b.items.length > 1 ? `${T.bills}:\n${b.items.map(it => `${it.name}: ${num(it.amount)}`).join('\n')}\n${T.total}: ${num(b.amount)}` : `${T.bill}: ${b.name}\n${T.total}: ${num(b.amount)}`; };
+function reqText(p, items, L = LANG()) {
+  const T = TXT[L], tot = items.reduce((a,[,amt]) => a + amt, 0);
   if (items.length === 1) {
     const [b] = items[0];
-    return `${billHead(b)}\nMonto por persona: ${money(tot)}\nFecha: ${fdateEs(b.due)}\n${payLines(tot, b.name)}`;
+    return `${billHead(b, L)}\n${T.per}: ${money(tot)}\n${T.date}: ${fdateL(b.due, L)}${payLines(tot, b.name, L)}`;
   }
-  return `Facturas:\n${items.map(([b, amt]) => `${b.name}: ${money(amt)} (${fdateEs(b.due)})`).join('\n')}\nTotal a pagar: ${money(tot)}\n${payLines(tot, 'Facturas de la casa')}`;
+  return `${T.bills}:\n${items.map(([b, amt]) => `${b.name}: ${num(amt)} (${fdateL(b.due, L)})`).join('\n')}\n${T.toPay}: ${money(tot)}${payLines(tot, T.house, L)}`;
 }
 function smsHref(phones, msg) {
   const nums = phones.map(digits).filter(Boolean), body = encodeURIComponent(msg);
@@ -840,8 +843,11 @@ async function openSms(phones, msg, label) {
   toast(copied ? 'Message copied. In Messages, press and hold the text box and tap Paste.' : 'Copy the message first, then paste it in Messages.');
 }
 let curReq = null;
-function showReq(msg, phones, label, zelle, bills = []) {
-  curReq = {msg, phones, label, bills};
+function showReq(build, phones, label, zelle, bills = []) {
+  const make = typeof build === 'function' ? build : () => build;
+  const msg = make(LANG());
+  curReq = {msg, make, phones, label, bills};
+  $$('#langSeg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.l === LANG()));
   const nPh = bills.reduce((a, b) => a + itemsOf(b).filter(it => it.photo && it.photo.id).length, 0);
   $('#attachRow').hidden = !(navigator.share && nPh); $('#attachN').textContent = nPh === 1 ? 'Attach the bill photo' : `Attach the ${nPh} bill photos`; $('#smsFail').hidden = true;
   $('#reqMsg').value = msg; requestAnimationFrame(() => { const t = $('#reqMsg'); t.style.height = 'auto'; t.style.height = Math.max(220, t.scrollHeight + 4) + 'px'; });
@@ -894,6 +900,12 @@ $('#reqShare').onclick = async () => {
   try { await navigator.clipboard.writeText(text); } catch (e) {} /* backup: if an app drops the text, just paste it */
   try { await navigator.share(data); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\'t open. Use Copy message instead.'); }
 };
+$('#langSeg').onclick = e => {
+  const btn = e.target.closest('button'); if (!btn || !curReq) return;
+  S.me.lang = btn.dataset.l; S.savedAt = Date.now(); try { localStorage.setItem(LS, JSON.stringify(S)); } catch (x) {}
+  $$('#langSeg button').forEach(x => x.setAttribute('aria-pressed', x === btn));
+  const t = $('#reqMsg'); t.value = curReq.make(LANG()); t.style.height = 'auto'; t.style.height = Math.max(220, t.scrollHeight + 4) + 'px';
+};
 $('#reqCopy').onclick = async () => {
   const t = $('#reqMsg'), txt = t.value;
   let ok = false;
@@ -906,7 +918,7 @@ $('#reqCopy').onclick = async () => {
 function groupReq(b) {
   const sh = shares(b), un = b.who.filter(id => !b.paid[id]);
   const amts = [...new Set(un.map(id => sh[id]))], same = amts.length === 1;
-  const msg = `${billHead(b)}\n${same ? `Monto por persona: ${money(amts[0])}` : 'Monto por persona:\n' + un.map(id => `${person(id).name}: ${money(sh[id])}`).join('\n')}\nFecha: ${fdateEs(b.due)}\n${payLines(same ? amts[0] : 0, b.name)}`;
+  const msg = L => { const T = TXT[L]; return `${billHead(b, L)}\n${same ? `${T.per}: ${money(amts[0])}` : T.per + ':\n' + un.map(id => `${person(id).name}: ${money(sh[id])}`).join('\n')}\n${T.date}: ${fdateL(b.due, L)}${payLines(same ? amts[0] : 0, b.name, L)}`; };
   change(() => un.forEach(id => b.sent[id] = b.sent[id] || iso(today())), '');
   showReq(msg, un.map(id => person(id).phone), 'group', null, [b]);
 }
@@ -922,10 +934,10 @@ document.addEventListener('click', e => {
   else if (act === 'pick') { pickFor = pickFor === pid ? null : pid; drawDetail(); }
   else if (act === 'pay') { pickFor = null; change(() => { b.paid[pid] = {m: t.dataset.m, d: iso(today())}; }, settled(b) || parts(b).every(id => id === pid || b.paid[id]) ? 'Everyone\'s paid.' : pid === 'me' ? 'Your share marked paid' : `${person(pid).name} paid by ${t.dataset.m}`); }
   else if (act === 'unpay') change(() => { delete b.paid[pid]; }, 'Marked unpaid');
-  else if (act === 'req') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); showReq(reqText(p, [[b, amt]]), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
-  else if (act === 'reqAll') { const p = person(pid); const items = S.bills.filter(x => !settled(x) && x.who.includes(pid) && !x.paid[pid]).map(x => [x, shares(x)[pid]]); if (!items.length) return; const amt = items.reduce((a,[,v]) => a + v, 0); change(() => items.forEach(([x]) => x.sent[pid] = iso(today())), ''); showReq(reqText(p, items), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, items.map(([x]) => x)); }
+  else if (act === 'req') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); showReq(L => reqText(p, [[b, amt]], L), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
+  else if (act === 'reqAll') { const p = person(pid); const items = S.bills.filter(x => !settled(x) && x.who.includes(pid) && !x.paid[pid]).map(x => [x, shares(x)[pid]]); if (!items.length) return; const amt = items.reduce((a,[,v]) => a + v, 0); change(() => items.forEach(([x]) => x.sent[pid] = iso(today())), ''); showReq(L => reqText(p, items, L), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, items.map(([x]) => x)); }
   else if (act === 'group') groupReq(b);
-  else if (act === 'sent') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); setTimeout(drawSend, 50); showReq(reqText(p, [[b, amt]]), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
+  else if (act === 'sent') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); setTimeout(drawSend, 50); showReq(L => reqText(p, [[b, amt]], L), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
   else if (act === 'sendPage') { hide($('#detOv')); openEditor(b, 3); }
   else if (act === 'viewItem') { const it = (b.items || []).find(x => x.id === t.dataset.i); if (it) { $('#viewImg').src = photoUrl(it.photo); $('#viewTitle').textContent = it.name; show('#viewOv'); } }
   else if (act === 'view') { $('#viewImg').src = photoUrl(b.photo); $('#viewTitle').textContent = b.name; show('#viewOv'); }
@@ -941,7 +953,7 @@ document.addEventListener('click', e => {
 $('#remindAll').onclick = () => {
   const open = S.bills.filter(b => !settled(b));
   const rows = S.people.map(p => [p, open.filter(b => b.who.includes(p.id) && !b.paid[p.id])]).filter(([,bs]) => bs.length);
-  const msg = `Facturas pendientes:\n${rows.map(([p, bs]) => `${p.name}: ${money(bs.reduce((a,b) => a + shares(b)[p.id], 0))} (${bs.map(b => b.name).join(', ')})`).join('\n')}\n${payLines(0, 'Facturas de la casa')}`;
+  const msg = L => `${TXT[L].pending}:\n${rows.map(([p, bs]) => `${p.name}: ${money(bs.reduce((a,b) => a + shares(b)[p.id], 0))} (${bs.map(b => b.name).join(', ')})`).join('\n')}${payLines(0, TXT[L].house, L)}`;
   showReq(msg, rows.map(([p]) => p.phone), 'everyone', null, open.filter(b => rows.some(([, bs]) => bs.includes(b))));
 };
 $('#q').oninput = render;
