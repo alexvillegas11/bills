@@ -403,9 +403,18 @@ function blobToB64(bl) { return new Promise((res, rej) => { const fr = new FileR
 /* Auto-fill: sends the photo to YOUR server (worker.js), which asks Claude and returns the bill's details. */
 async function SAMPLE(_prompt, opts) {
   const blob = opts.images[0];
-  const r = await fetch(S.me.aiUrl.replace(/\/$/, ''), {method: 'POST', headers: {'content-type': 'application/json', 'x-app-key': S.me.aiKey}, body: JSON.stringify({image: await blobToB64(blob), mediaType: blob.type || 'image/jpeg', today: iso(today())})});
+  let url = S.me.aiUrl.trim().replace(/\/+$/, ''); if (!/^https?:\/\//.test(url)) url = 'https://' + url;
+  let r;
+  try { r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json', 'x-app-key': S.me.aiKey.trim()}, body: JSON.stringify({image: await blobToB64(blob), mediaType: blob.type || 'image/jpeg', today: iso(today())})}); }
+  catch (e) { throw Object.assign(new Error(`Couldn't reach the auto-fill server. Check the server address, and that ALLOWED_ORIGIN in Cloudflare is exactly ${location.origin}`), {code: 'net'}); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), {code: r.status === 429 ? 'rate_limited' : 'failed'});
+  if (!r.ok) {
+    const why = r.status === 401 ? 'Wrong passcode. It must match APP_KEY in Cloudflare exactly.'
+      : r.status === 403 ? `Cloudflare's ALLOWED_ORIGIN must be exactly ${location.origin}`
+      : r.status === 405 ? 'The server address looks wrong.'
+      : 'Claude said: ' + (j.error || ('error ' + r.status));
+    throw Object.assign(new Error(why), {code: r.status === 429 ? 'rate_limited' : 'http'});
+  }
   return {text: j.text || ''};
 }
 const COLORS = ['#7ee0f5','#ee7fbf','#f5b971','#a78bfa','#6ee7b7','#fca5a5','#93c5fd','#fde68a'];
@@ -745,8 +754,9 @@ async function scanItem(id) {
   $('#scanStatus').textContent = 'Filling in from the photo...';
   try {
     const r = await SAMPLE(`This image is a household bill or a screenshot of one. Today is ${iso(today())}. Reply with only a JSON object and no other text: {"name": short company or bill name, "amount": total amount due as a number, "due": due date as YYYY-MM-DD or null, "cat": one of electric, water, internet, gas, trash, rent, other}. Use null for anything you can't read.`, {images: [blobs[id]], modelTier: 'default'});
-    const m = (r.text || '').match(/\{[\s\S]*\}/), j = m ? JSON.parse(m[0]) : null;
-    if (!j) throw new Error('parse');
+    const m = (r.text || '').match(/\{[\s\S]*\}/); let j = null;
+    try { j = m ? JSON.parse(m[0]) : null; } catch (e) {}
+    if (!j) throw Object.assign(new Error('Claude answered but not in the expected format: ' + String(r.text || '(empty)').slice(0, 120)), {code: 'parse'});
     const el = $(`#items .item[data-i="${id}"]`);
     if (el) {
       if (j.name) el.querySelector('[data-f=name]').value = String(j.name).slice(0, 60);
@@ -756,7 +766,7 @@ async function scanItem(id) {
     if (el && j.due && /^\d{4}-\d{2}-\d{2}$/.test(j.due)) { el.querySelector('[data-f=due]').value = j.due; syncDue(); }
     itemTotal(); saveUI();
     $('#scanStatus').textContent = 'Filled in from the photo. Fix anything that looks off.';
-  } catch (e) { $('#scanStatus').textContent = e && e.code === 'rate_limited' ? 'Couldn\'t read it right now. Fill it in by hand.' : 'Couldn\'t read that photo. Fill it in by hand.'; }
+  } catch (e) { $('#scanStatus').textContent = 'Auto-fill didn\'t work: ' + ((e && e.message) || 'unknown error') + ' You can still fill it in by hand.'; }
   const el1 = $(`#items .item[data-i="${id}"]`); if (el1) el1.style.opacity = '';
 }
 $('#addBill').onclick = () => openEditor(null, 1);
