@@ -363,7 +363,7 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 <div class="seg2" id="langSeg" role="group" aria-label="Message language"><button data-l="es" aria-pressed="true">Español</button><button data-l="en" aria-pressed="false">English</button></div>
 <textarea class="msg" id="reqMsg" rows="9" spellcheck="false" aria-label="Message to send" style="width:100%;font:inherit;color:inherit;resize:vertical;min-height:220px"></textarea>
 <p class="small" id="reqTo"></p>
-<label id="attachRow" hidden style="display:flex;gap:10px;align-items:center;margin:12px 0 0;font-weight:600"><input type="checkbox" id="attachPh" checked style="width:22px;height:22px;accent-color:var(--vio)"><span id="attachN">Attach the bill photo</span></label>
+<label id="attachRow" hidden style="display:flex;gap:10px;align-items:center;margin:12px 0 0;font-weight:600"><input type="checkbox" id="attachPh" style="width:22px;height:22px;accent-color:var(--vio)"><span id="attachN">Attach the bill photo</span></label>
 <div class="acts"><button class="btn b-grad b-wide" id="reqShare" hidden><svg><use href="#i-msg"/></svg>Send with Messages…</button><button class="btn b-line b-wide" id="reqCopy"><svg><use href="#i-copy"/></svg>Copy message</button></div>
 <p class="small">Then open Messages, press and hold the text box, tap Paste, and send.</p>
 <div class="zl" id="smsFail" hidden></div>
@@ -924,7 +924,7 @@ function showReq(build, phones, label, zelle, bills = []) {
   curReq = {msg, make, phones, label, bills};
   $$('#langSeg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.l === LANG()));
   const nPh = bills.reduce((a, b) => a + itemsOf(b).filter(it => it.photo && it.photo.id).length, 0);
-  $('#attachRow').hidden = !(navigator.share && nPh); $('#attachN').textContent = nPh === 1 ? 'Attach the bill photo' : `Attach the ${nPh} bill photos`; $('#smsFail').hidden = true;
+  $('#attachRow').hidden = !(navigator.share && nPh); $('#attachPh').checked = false; $('#attachN').textContent = nPh === 1 ? 'Attach the bill photo' : `Attach the ${nPh} bill photos`; $('#smsFail').hidden = true;
   $('#reqMsg').value = msg; requestAnimationFrame(() => { const t = $('#reqMsg'); t.style.height = 'auto'; t.style.height = Math.max(220, t.scrollHeight + 4) + 'px'; });
   const nums = phones.filter(Boolean);
   $('#reqTo').textContent = 'To: ' + label;
