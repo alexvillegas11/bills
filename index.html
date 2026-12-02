@@ -182,6 +182,14 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 .line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .line:last-child{border-bottom:0}
 .line img{width:44px;height:44px;border-radius:12px;object-fit:cover;cursor:zoom-in}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.pchip{min-height:40px;padding:0 14px 0 6px;border-radius:999px;border:1.5px solid var(--line2);background:var(--card);display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.pchip .av{width:28px;height:28px;font-size:12px}
+.pchip[aria-pressed=true]{border-color:var(--vio);background:rgba(124,92,255,.22)}
+.pchip[aria-pressed=false]{opacity:.55}
+.todo{background:linear-gradient(160deg,#211a3d,#151122);border:1px solid rgba(157,125,255,.35);border-radius:20px;padding:12px 14px;margin-bottom:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.todo b{display:block}
+.draft{display:inline-block;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(245,180,83,.18);color:var(--amber);margin-top:6px}
 .seg2{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .seg2 button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:var(--card);font-weight:600;font-size:14px}
 .seg2 button[aria-pressed=true]{background:var(--grad);border-color:transparent;color:#fff}
@@ -245,6 +253,7 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 
 <p class="small" id="sampleLine"></p>
 <input class="search" id="q" type="search" placeholder="Search bills" aria-label="Search bills">
+<div id="todoWrap" hidden><div class="sec"><span class="cap">To do</span></div><div id="todo"></div></div>
 <div class="sec"><span class="cap">Open</span></div>
 <div id="openList"></div>
 
@@ -311,7 +320,16 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 <div id="bundleWrap"><label for="fName">Name for this payment</label><input class="in" id="fName" placeholder="Facturas de diciembre"></div>
 <div class="row2">
 <div><label for="fDue">Pay me back by</label><input class="in" id="fDue" type="date"></div>
-<div><label for="fRec">Repeats</label><select class="in" id="fRec"><option value="1">Every month</option><option value="0">One time</option></select></div>
+<div><label for="fRec">Repeats</label><select class="in" id="fRec"><option value="0">One time</option><option value="1">Every month</option></select></div>
+</div>
+<div class="sum" id="recBox" hidden style="margin-top:14px">
+<b>Every month</b>
+<div class="row2"><div><label for="fRecDay">New bill arrives on day</label><select class="in" id="fRecDay"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option><option value="20">20</option><option value="21">21</option><option value="22">22</option><option value="23">23</option><option value="24">24</option><option value="25">25</option><option value="26">26</option><option value="27">27</option><option value="28">28</option></select></div>
+<div><label for="fRemind">Remind me to nudge them</label><select class="in" id="fRemind"><option value="0">Don't remind</option><option value="1">1 day before due</option><option value="3">3 days before due</option><option value="5">5 days before due</option><option value="7">7 days before due</option></select></div></div>
+<label>Who's on this bill every month</label>
+<div class="chips" id="recWho"></div>
+<p class="small" style="margin:10px 0 0">Each month on that day, the app makes the new bill with the same people. You check the amount, add the photo, and send.</p>
+<div class="acts"><button class="btn b-line" id="addCal">Add monthly reminders to my Calendar</button></div>
 </div>
 <label for="fNotes">Notes</label><textarea class="in" id="fNotes" placeholder="Higher this month from the cold snap"></textarea>
 <div class="acts"><button class="btn b-grad b-wide" id="to2">Next: split it</button></div>
@@ -466,6 +484,26 @@ const owedOn = b => { const sh = shares(b); return b.who.filter(id => !b.paid[id
 const parts = b => (b.incMe ? ['me'] : []).concat(b.who);
 const settled = b => parts(b).length > 0 && parts(b).every(id => b.paid[id]);
 const meOwes = b => b.incMe && !b.paid.me;
+/* Repeating bills: on the arrival day each month, make the new bill (same people, last amount) for you to check and send. */
+function nextArrival(b) {
+  const c = pd(b.created || iso(new Date(pd(b.due).getTime() - 14 * 864e5)));
+  const day = b.recDay || c.getDate();
+  const m = new Date(c.getFullYear(), c.getMonth() + 1, 1), last = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  m.setDate(Math.min(day, last)); return m;
+}
+function rollRecurring() {
+  let made = 0;
+  for (let guard = 0; guard < 24; guard++) {
+    const b = S.bills.find(x => x.rec && !x.nextMade && nextArrival(x) <= today());
+    if (!b) break;
+    const arr = nextArrival(b), gap = Math.max(1, Math.round((pd(b.due) - pd(b.created || iso(new Date(pd(b.due).getTime() - 14 * 864e5)))) / 864e5));
+    const nb = Object.assign(JSON.parse(JSON.stringify(b)), {id: uid('b'), created: iso(arr), due: iso(new Date(arr.getTime() + gap * 864e5)), paid: {}, sent: {}, photo: null, notes: '', nextMade: false, nudged: '', draft: true});
+    if (nb.items) nb.items = nb.items.map(it => Object.assign({}, it, {id: uid('i'), photo: null, due: ''}));
+    b.nextMade = true; S.bills.push(nb); made++;
+  }
+  if (made) commit(made === 1 ? 'This month\'s bill is ready to check' : made + ' new monthly bills are ready to check');
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rollRecurring(); });
 const isLate = b => !settled(b) && daysLeft(b.due) < 0;
 function dueTag(b) {
   if (settled(b)) return '<span class="due done">All paid</span>';
@@ -514,11 +552,20 @@ function render() {
     const sh = shares(b), st = settled(b), paidN = b.who.filter(id => b.paid[id]).length;
     const tot = b.who.reduce((a,id) => a + (sh[id]||0), 0) || 1, inAmt = b.who.filter(id => b.paid[id]).reduce((a,id) => a + (sh[id]||0), 0);
     return `<button class="bill${isLate(b) ? ' late' : ''}" data-act="open" data-b="${b.id}">
-<div class="btop"><span class="ic"><svg><use href="#i-${esc(b.cat)}"/></svg></span><div><h3>${esc(b.name)}</h3><div class="bmeta">${b.items && b.items.length > 1 ? b.items.length + ' bills · ' : ''}${fdate(b.due)} · ${b.who.length + (b.incMe ? 1 : 0)} people · total ${money(b.amount)}</div></div>${dueTag(b)}</div>
+<div class="btop"><span class="ic"><svg><use href="#i-${esc(b.cat)}"/></svg></span><div><h3>${esc(b.name)}</h3>${b.draft ? '<span class="draft">New this month: check amount</span>' : ''}<div class="bmeta">${b.items && b.items.length > 1 ? b.items.length + ' bills · ' : ''}${fdate(b.due)} · ${b.who.length + (b.incMe ? 1 : 0)} people · total ${money(b.amount)}</div></div>${dueTag(b)}</div>
 ${st ? `<div class="done-card"><span class="tick"><svg><use href="#i-check"/></svg></span><b>Everyone's paid.</b><span style="margin-left:auto;display:flex;gap:2px">${b.who.map(id => av(id)).join('')}</span></div>` :
 `<div class="bmid"><div><div class="owe">Owed ${money(tot - inAmt)}</div><div class="cnt">${paidN} of ${b.who.length} paid${meOwes(b) ? ` · <span style="color:var(--amber)">your share ${money(sh.me || 0)} unpaid</span>` : ''}</div></div><span style="display:flex;gap:4px">${b.who.map(id => av(id, b.paid[id] ? 'paid' : '')).join('')}</span></div><div class="bar"><i style="width:${(inAmt/tot*100).toFixed(1)}%"></i></div>`}
 </button>`;
   };
+  const todos = [];
+  open.forEach(b => {
+    const dl = daysLeft(b.due), un = b.who.filter(id => !b.paid[id]);
+    if (b.draft) todos.push({b, t: `New ${b.name} bill`, s: 'Check the amount, add the photo, then send.', btn: 'Check it', act: 'fix'});
+    else if (un.length && b.remindDays && dl <= b.remindDays && (!b.nudged || daysLeft(b.nudged) <= -2)) todos.push({b, t: `Remind ${un.length === 1 ? person(un[0]).name : un.length + ' people'}: ${b.name}`, s: dl < 0 ? `${-dl} day${dl === -1 ? '' : 's'} late` : dl === 0 ? 'Due today' : `Due in ${dl} day${dl === 1 ? '' : 's'}`, btn: 'Remind', act: 'nudge'});
+    if (meOwes(b) && !b.draft && dl <= 3) todos.push({b, t: `Pay your share of ${b.name}`, s: money(shares(b).me || 0) + (dl < 0 ? ' · late' : ''), btn: 'Open', act: 'open'});
+  });
+  $('#todoWrap').hidden = !todos.length;
+  $('#todo').innerHTML = todos.map(x => `<div class="todo"><div><b>${esc(x.t)}</b><span class="small">${esc(x.s)}</span></div><button class="rem solid" data-act="${x.act}" data-b="${x.b.id}">${x.btn}</button></div>`).join('');
   const openL = open.filter(match).sort((a,b) => a.due.localeCompare(b.due));
   $('#openList').innerHTML = openL.length ? openL.map(card).join('') : `<div class="empty">${q ? 'No open bills match.' : 'No open bills. Tap Split a bill to snap one.'}</div>`;
   const hl = S.bills.filter(b => match(b) && (histF === 'all' || (histF === 'open' ? !settled(b) : settled(b)))).sort((a,b) => b.due.localeCompare(a.due));
@@ -547,7 +594,7 @@ function drawDetail() {
   const url = photoUrl(b.photo);
   const methods = ['Apple Pay','Zelle','Cash'].concat(S.me.venmo ? ['Venmo'] : [], S.me.cashapp ? ['Cash App'] : [], S.me.paypal ? ['PayPal'] : []);
   const late = isLate(b), dl = daysLeft(b.due);
-  $('#detBody').innerHTML = `
+  $('#detBody').innerHTML = `${b.draft ? `<div class="todo"><div><b>New this month</b><span class="small">Amount copied from last month. Check it and add the photo before sending.</span></div><button class="rem solid" data-act="fix" data-b="${b.id}">Check it</button></div>` : ''}
 <div class="cap">Still owed to you</div>
 <div class="big2">${money(tot - inAmt)}</div>
 <div class="prog"><span class="bar"><i style="width:${(inAmt/tot*100).toFixed(1)}%"></i></span>${pdn.length} of ${b.who.length} paid · ${money(inAmt)} in · ${dueTag(b)}</div>
@@ -629,14 +676,41 @@ const blobs = {};
 let curItem = null;
 const newItem = () => ({id: uid('i'), name: '', amount: 0, cat: 'other', photo: null});
 function openEditor(b, s) {
-  ed = b ? JSON.parse(JSON.stringify(b)) : {id: uid('b'), name:'', cat:'electric', amount:0, due: iso(new Date(today().getTime() + 14*864e5)), rec:true, mode:'equal', incMe:true, who: S.people.map(p => p.id), w:{}, paid:{}, sent:{}, notes:'', photo:null, isNew:true};
+  ed = b ? JSON.parse(JSON.stringify(b)) : {id: uid('b'), name:'', cat:'electric', amount:0, due: iso(new Date(today().getTime() + 14*864e5)), rec:false, recDay: Math.min(28, today().getDate()), remindDays: 3, created: iso(today()), mode:'equal', incMe:true, who: S.people.map(p => p.id), w:{}, paid:{}, sent:{}, notes:'', photo:null, isNew:true};
   ed.items = b ? JSON.parse(JSON.stringify(itemsOf(b))).map(it => Object.assign(it, {id: it.id === 'main' ? uid('i') : it.id})) : [newItem()];
   $('#edTitle').textContent = b ? b.name : 'New bill';
   $('#fName').value = ed.items.length > 1 ? ed.name : ''; $('#fDue').value = ed.due;
   $('#fRec').value = ed.rec ? '1' : '0'; $('#fNotes').value = ed.notes;
+  $('#fRecDay').value = String(ed.recDay || Math.min(28, pd(ed.created || ed.due).getDate())); $('#fRemind').value = String(ed.remindDays ?? 3);
+  drawRec();
   $('#delBill').hidden = !b; $('#scanStatus').textContent = '';
   drawItems(); goStep(s || 1); show('#edOv');
 }
+function drawRec() {
+  $('#recBox').hidden = $('#fRec').value !== '1';
+  $('#recWho').innerHTML = S.people.length ? S.people.map(p => `<button type="button" class="pchip" data-rw="${p.id}" aria-pressed="${ed.who.includes(p.id)}">${av(p.id)}${esc(p.name)}</button>`).join('') : '<span class="small">Add housemates under Household first.</span>';
+}
+$('#fRec').addEventListener('change', drawRec);
+$('#recWho').addEventListener('click', e => { const c = e.target.closest('[data-rw]'); if (!c) return; const id = c.dataset.rw; ed.who = ed.who.includes(id) ? ed.who.filter(x => x !== id) : S.people.map(p => p.id).filter(x => x === id || ed.who.includes(x)); drawRec(); saveUI(); });
+/* Calendar: a monthly all-day event with a 9 AM alert for the bill, and one for nudging people. */
+const icsDate = d => iso(d).replace(/-/g, '');
+const icsEsc = t => String(t).replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n');
+function icsFor(b) {
+  const day = Math.min(28, b.recDay || 1), now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const first = new Date(today().getFullYear(), today().getMonth() + (today().getDate() > day ? 1 : 0), day);
+  const ev = (uid, start, mday, title, body) => ['BEGIN:VEVENT', 'UID:' + uid + '@bill-split', 'DTSTAMP:' + now, 'DTSTART;VALUE=DATE:' + icsDate(start), 'RRULE:FREQ=MONTHLY;BYMONTHDAY=' + mday, 'SUMMARY:' + icsEsc(title), 'DESCRIPTION:' + icsEsc(body), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(title), 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//House Bill Split//EN', 'CALSCALE:GREGORIAN'].concat(ev(b.id + '-split', first, day, 'Split the ' + b.name + ' bill', 'Open Bill Split, check the amount, add the photo and send the requests.'));
+  if (b.remindDays) { const gap = Math.max(1, Math.round((pd(b.due) - pd(b.created || b.due)) / 864e5)) - b.remindDays; const nFirst = new Date(first.getTime() + Math.max(0, gap) * 864e5); const nd = Math.min(28, nFirst.getDate()); nFirst.setDate(nd); lines.push(...ev(b.id + '-nudge', nFirst, nd, 'Remind housemates: ' + b.name, 'Open Bill Split and tap Remind for anyone who has not paid.')); }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+$('#addCal').onclick = () => {
+  readStep1(); if (!ed.name) { $('#scanStatus').textContent = 'Give the bill a name first.'; return; }
+  const u = URL.createObjectURL(new Blob([icsFor(ed)], {type: 'text/calendar'}));
+  const a = document.createElement('a'); a.href = u; a.download = (ed.name || 'bill').replace(/[^\w\- ]+/g, '') + '-reminders.ics'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 6e4);
+  toast('Open the file and tap Add All to put the reminders in your Calendar.');
+};
 const cents = v => Math.round(parseFloat(String(v || '0').replace(/[^0-9.]/g, '')) * 100) || 0;
 function drawItems() {
   const many = ed.items.length > 1;
@@ -662,6 +736,7 @@ function readStep1() {
   ed.cat = many ? 'bundle' : (ed.items[0] ? ed.items[0].cat : 'other');
   ed.photo = (ed.items.find(it => it.photo) || {}).photo || null;
   ed.due = $('#fDue').value || iso(today()); ed.rec = $('#fRec').value === '1'; ed.notes = $('#fNotes').value.trim();
+  ed.recDay = +$('#fRecDay').value || 1; ed.remindDays = +$('#fRemind').value;
 }
 $('#items').addEventListener('input', itemTotal);
 function syncDue() { const ds = $$('#items [data-f=due]').map(i => i.value).filter(Boolean).sort(); if (ds.length) $('#fDue').value = ds[0]; }
@@ -721,7 +796,7 @@ $('#st2').addEventListener('input', calcSum);
 $('#st2').addEventListener('change', calcSum);
 $('#to3').onclick = () => {
   if (!calcSum()) return;
-  const isNew = ed.isNew; delete ed.isNew;
+  const isNew = ed.isNew; delete ed.isNew; delete ed.draft;
   Object.keys(ed.paid).forEach(id => { if (id === 'me' ? !ed.incMe : !ed.who.includes(id)) delete ed.paid[id]; });
   const copy = JSON.parse(JSON.stringify(ed)); if (copy.items.length < 2) delete copy.items;
   change(() => { if (isNew) S.bills.push(copy); else S.bills = S.bills.map(b => b.id === copy.id ? copy : b); }, isNew ? 'Bill saved' : 'Bill updated');
@@ -735,7 +810,7 @@ function drawSend() {
   }).join('');
 }
 $('#textAll').onclick = () => { const b = S.bills.find(x => x.id === ed.id); if (b) groupReq(b); };
-$('#copyAll').onclick = async () => { const b = S.bills.find(x => x.id === ed.id); if (!b) return; const sh = shares(b); const txt = L => b.who.filter(id => !b.paid[id]).map(id => person(id).name + ':\n' + reqText(person(id), [[b, sh[id]]], L)).join('\n\n'); showReq(txt, [], 'everyone', null, [b]); };
+$('#copyAll').onclick = async () => { const b = S.bills.find(x => x.id === ed.id); if (!b) return; const sh = shares(b); const txt = L => b.who.filter(id => !b.paid[id]).map(id => person(id).name + ':\n' + reqText(person(id), [[b, sh[id]]], L)).join('\n\n'); showReq(txt, [], b.who.filter(id => !b.paid[id]).map(id => person(id).name).join(', '), null, [b]); };
 $('#edDone').onclick = () => hide($('#edOv'));
 $('#delBill').onclick = () => { const id = ed.id; change(() => { S.bills = S.bills.filter(b => b.id !== id); }, 'Bill deleted'); hide($('#edOv')); };
 
@@ -852,11 +927,11 @@ function showReq(build, phones, label, zelle, bills = []) {
   $('#attachRow').hidden = !(navigator.share && nPh); $('#attachN').textContent = nPh === 1 ? 'Attach the bill photo' : `Attach the ${nPh} bill photos`; $('#smsFail').hidden = true;
   $('#reqMsg').value = msg; requestAnimationFrame(() => { const t = $('#reqMsg'); t.style.height = 'auto'; t.style.height = Math.max(220, t.scrollHeight + 4) + 'px'; });
   const nums = phones.filter(Boolean);
-  $('#reqTo').textContent = nums.length ? 'To ' + label + ': ' + nums.join(', ') : 'No phone number saved. Copy the message and send it yourself.';
+  $('#reqTo').textContent = 'To: ' + label;
   const zb = $('#zelleBox');
   if (S.me.zelle && zelle) {
     zb.hidden = false;
-    zb.innerHTML = `<b>Make Zelle one tap for ${esc(zelle.name)}</b><ol><li>Copy the amount: <button class="link" id="zCopy">$${plain(zelle.amt)}</button></li><li>Open your bank app, tap Zelle, then Request.</li><li>Pick ${esc(zelle.name)}${zelle.phone ? ' (' + esc(zelle.phone) + ')' : ''}, paste the amount, send.</li></ol><p class="small" style="margin:8px 0 0">Their bank app then shows your request with the amount filled in; they just approve it.</p>`;
+    zb.innerHTML = `<b>Make Zelle one tap for ${esc(zelle.name)}</b><ol><li>Copy the amount: <button class="link" id="zCopy">$${plain(zelle.amt)}</button></li><li>Open your bank app, tap Zelle, then Request.</li><li>Pick ${esc(zelle.name)}, paste the amount, send.</li></ol><p class="small" style="margin:8px 0 0">Their bank app then shows your request with the amount filled in; they just approve it.</p>`;
     $('#zCopy').onclick = () => copy(plain(zelle.amt), 'Amount copied');
   } else zb.hidden = true;
   show('#reqOv');
@@ -920,7 +995,7 @@ function groupReq(b) {
   const amts = [...new Set(un.map(id => sh[id]))], same = amts.length === 1;
   const msg = L => { const T = TXT[L]; return `${billHead(b, L)}\n${same ? `${T.per}: ${money(amts[0])}` : T.per + ':\n' + un.map(id => `${person(id).name}: ${money(sh[id])}`).join('\n')}\n${T.date}: ${fdateL(b.due, L)}${payLines(same ? amts[0] : 0, b.name, L)}`; };
   change(() => un.forEach(id => b.sent[id] = b.sent[id] || iso(today())), '');
-  showReq(msg, un.map(id => person(id).phone), 'group', null, [b]);
+  showReq(msg, un.map(id => person(id).phone), un.map(id => person(id).name).join(', '), null, [b]);
 }
 
 document.addEventListener('click', e => {
@@ -938,13 +1013,15 @@ document.addEventListener('click', e => {
   else if (act === 'reqAll') { const p = person(pid); const items = S.bills.filter(x => !settled(x) && x.who.includes(pid) && !x.paid[pid]).map(x => [x, shares(x)[pid]]); if (!items.length) return; const amt = items.reduce((a,[,v]) => a + v, 0); change(() => items.forEach(([x]) => x.sent[pid] = iso(today())), ''); showReq(L => reqText(p, items, L), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, items.map(([x]) => x)); }
   else if (act === 'group') groupReq(b);
   else if (act === 'sent') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); setTimeout(drawSend, 50); showReq(L => reqText(p, [[b, amt]], L), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
+  else if (act === 'fix') { hide($('#detOv')); openEditor(b, 1); }
+  else if (act === 'nudge') { change(() => { b.nudged = iso(today()); }, ''); groupReq(b); }
   else if (act === 'sendPage') { hide($('#detOv')); openEditor(b, 3); }
   else if (act === 'viewItem') { const it = (b.items || []).find(x => x.id === t.dataset.i); if (it) { $('#viewImg').src = photoUrl(it.photo); $('#viewTitle').textContent = it.name; show('#viewOv'); } }
   else if (act === 'view') { $('#viewImg').src = photoUrl(b.photo); $('#viewTitle').textContent = b.name; show('#viewOv'); }
   else if (act === 'next') change(() => {
     const d = pd(b.due), n = new Date(d.getFullYear(), d.getMonth()+1, 1), last = new Date(n.getFullYear(), n.getMonth()+1, 0).getDate();
     n.setDate(Math.min(d.getDate(), last)); b.nextMade = true;
-    const nb = {...JSON.parse(JSON.stringify(b)), id: uid('b'), due: iso(n), paid: {}, sent: {}, photo: null, notes: '', nextMade: false};
+    const nb = {...JSON.parse(JSON.stringify(b)), id: uid('b'), due: iso(n), created: iso(today()), paid: {}, sent: {}, photo: null, notes: '', nextMade: false, nudged: '', draft: true};
     if (nb.items) nb.items = nb.items.map(it => ({...it, id: uid('i'), photo: null}));
     S.bills.push(nb); setTimeout(() => { hide($('#detOv')); openEditor(nb, 1); }, 0);
   }, 'Next month started. Snap the new bill when it arrives.');
@@ -954,7 +1031,7 @@ $('#remindAll').onclick = () => {
   const open = S.bills.filter(b => !settled(b));
   const rows = S.people.map(p => [p, open.filter(b => b.who.includes(p.id) && !b.paid[p.id])]).filter(([,bs]) => bs.length);
   const msg = L => `${TXT[L].pending}:\n${rows.map(([p, bs]) => `${p.name}: ${money(bs.reduce((a,b) => a + shares(b)[p.id], 0))} (${bs.map(b => b.name).join(', ')})`).join('\n')}${payLines(0, TXT[L].house, L)}`;
-  showReq(msg, rows.map(([p]) => p.phone), 'everyone', null, open.filter(b => rows.some(([, bs]) => bs.includes(b))));
+  showReq(msg, rows.map(([p]) => p.phone), rows.map(([p]) => p.name).join(', '), null, open.filter(b => rows.some(([, bs]) => bs.includes(b))));
 };
 $('#q').oninput = render;
 $('#hg').onclick = e => { const b = e.target.closest('button'); if (!b) return; histG = b.dataset.g; $$('#hg button').forEach(x => x.setAttribute('aria-pressed', x === b)); render(); };
@@ -1121,6 +1198,7 @@ render();
 restoreUI();
 setInterval(render, 18e5);
 
+rollRecurring();
 loadPhotos().then(render).then(() => autoBackup(false));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
