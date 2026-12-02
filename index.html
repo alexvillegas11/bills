@@ -269,7 +269,13 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 </details>
 <details>
 <summary>Backup and restore</summary>
-<p class="small">Everything saves on this phone automatically. Save a full backup once a month; it keeps the photo of every bill. If you delete the app or change phones, restore from that file.</p>
+<div class="cap">Automatic backups</div>
+<p class="small">Every day you open the app, it keeps a copy on this phone (last 14 days) and, once cloud backup is set up, a copy with all photos in your Cloudflare account, so nothing is lost if you delete the app or change phones.</p>
+<p class="status" id="autoStatus"></p>
+<div class="acts"><button class="btn b-grad" id="backupNow">Back up now</button><button class="btn b-line" id="cloudRestore">Restore from cloud</button></div>
+<div class="row2" style="margin-top:12px;align-items:end"><div><label for="snapPick">Daily copy on this phone</label><select class="in" id="snapPick"></select></div><button class="btn b-line" id="snapRestore">Restore this day</button></div>
+<div class="cap" style="margin-top:22px">Files</div>
+<p class="small">Save a file now and then too; it keeps the photo of every bill.</p>
 <div class="acts"><button class="btn b-grad" id="saveFull">Save backup with photos</button><button class="btn b-line" id="saveArchive">Save photo archive</button></div>
 <p class="small">The photo archive is a page you can open in any browser or print: every bill with its picture, grouped by category and month.</p>
 <div class="acts"><button class="btn b-line" id="restoreFileBtn">Restore from backup file</button><button class="btn b-line" id="copyData">Copy backup text</button><button class="btn b-line" id="clearSample">Clear sample data</button></div>
@@ -338,7 +344,7 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 <div class="shd"><span></span><h2 id="reqTitle">Remind</h2><button class="circ" data-close aria-label="Close">×</button></div>
 <textarea class="msg" id="reqMsg" rows="9" spellcheck="false" aria-label="Message to send" style="width:100%;font:inherit;color:inherit;resize:vertical;min-height:220px"></textarea>
 <p class="small" id="reqTo"></p>
-<div class="acts"><button class="btn b-grad b-wide" id="reqCopy"><svg><use href="#i-copy"/></svg>Copy message</button></div>
+<div class="acts"><button class="btn b-grad b-wide" id="reqShare" hidden><svg><use href="#i-msg"/></svg>Send with Messages…</button><button class="btn b-line b-wide" id="reqCopy"><svg><use href="#i-copy"/></svg>Copy message</button></div>
 <p class="small">Then open Messages, press and hold the text box, tap Paste, and send.</p>
 <div class="zl" id="smsFail" hidden></div>
 <div class="zl" id="zelleBox"></div>
@@ -471,13 +477,13 @@ let histG = 'date', histF = 'all', delArm = null;
 const URLS = {};
 const photoUrl = ph => !ph ? '' : ph.id ? (URLS[ph.id] || '') : (ph.data && ph.data.startsWith('data:image/') ? ph.data : '');
 /* Photo storage on this phone */
-const IDB = new Promise(res => { try { const r = indexedDB.open('houseBillSplit', 1); r.onupgradeneeded = () => r.result.createObjectStore('photos'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
-async function idb(mode, fn) { const db = await IDB; if (!db) throw new Error('no storage'); return new Promise((res, rej) => { const tx = db.transaction('photos', mode), st = tx.objectStore('photos'); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+const IDB = new Promise(res => { try { const r = indexedDB.open('houseBillSplit', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); if (!db.objectStoreNames.contains('snaps')) db.createObjectStore('snaps'); }; r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
+async function idb(mode, fn, store = 'photos') { const db = await IDB; if (!db) throw new Error('no storage'); return new Promise((res, rej) => { const tx = db.transaction(store, mode), st = tx.objectStore(store); const q = fn(st); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
 const idbPut = (k, v) => idb('readwrite', st => st.put(v, k));
 const idbGet = k => idb('readonly', st => st.get(k));
+const photoIdsOf = st => { const ids = []; (st.bills || []).forEach(b => { if (b.photo && b.photo.id) ids.push(b.photo.id); (b.items || []).forEach(it => { if (it.photo && it.photo.id) ids.push(it.photo.id); }); }); return [...new Set(ids)]; };
 async function loadPhotos() {
-  const ids = []; S.bills.forEach(b => { if (b.photo && b.photo.id) ids.push(b.photo.id); (b.items || []).forEach(it => { if (it.photo && it.photo.id) ids.push(it.photo.id); }); });
-  for (const id of new Set(ids)) { if (URLS[id]) continue; try { const bl = await idbGet(id); if (bl) URLS[id] = URL.createObjectURL(bl); } catch (e) {} }
+  for (const id of photoIdsOf(S)) { if (URLS[id]) continue; try { const bl = await idbGet(id); if (bl) URLS[id] = URL.createObjectURL(bl); } catch (e) {} }
 }
 
 /* ---------- main view ---------- */
@@ -563,7 +569,7 @@ function commit(msg) {
   S.savedAt = Date.now(); dirty = true;
   try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {}
   render(); if (msg) toast(msg);
-  schedule();
+  schedule(); autoBackupSoon();
 }
 const busy = () => $$('.ov.on').length > 0 || (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
 function schedule() { clearTimeout(pubTimer); pubTimer = setTimeout(() => { if (!dirty) return; if (busy()) schedule(); else flush(); }, 4500); }
@@ -775,10 +781,12 @@ $('#addBill').onclick = () => openEditor(null, 1);
 const fdateEs = s => pd(s).toLocaleDateString('es-US', {day: 'numeric', month: 'long'});
 /* Short Spanish request texts. The Apple Pay line carries only the dollar amount,
    so iMessage underlines it and one tap opens Apple Cash with that amount. */
+/* (828) 962-0226 style for US numbers; emails and anything else stay as typed. */
+const fmtPhone = v => { const t = String(v || '').trim(); if (t.includes('@')) return t; const d = t.replace(/\D/g, ''); const n = d.length === 11 && d[0] === '1' ? d.slice(1) : d; return n.length === 10 ? `(${n.slice(0,3)}) ${n.slice(3,6)}-${n.slice(6)}` : t; };
 function payLines(amt, note) {
-  const L = [], a = amt ? '$' + plain(amt) : '';
+  const L = [], a = amt ? money(amt) : '';
   if (S.me.apple && a) L.push(`Paga con Apple Pay: ${a}`);
-  if (S.me.zelle) L.push(`Paga con Zelle: ${S.me.zelle}`);
+  if (S.me.zelle) L.push(`Paga con Zelle: ${fmtPhone(S.me.zelle)}`);
   const n = encodeURIComponent(note);
   if (S.me.venmo && amt) L.push(`Paga con Venmo: https://venmo.com/${encodeURIComponent(S.me.venmo.replace(/^@/, ''))}?txn=pay&amount=${plain(amt)}&note=${n}`);
   if (S.me.cashapp && amt) L.push(`Paga con Cash App: https://cash.app/$${encodeURIComponent(S.me.cashapp.replace(/^\$/, ''))}/${plain(amt)}`);
@@ -787,14 +795,14 @@ function payLines(amt, note) {
   return L.join('\n');
 }
 /* Bill totals are written without "$" so the only tappable amount in iMessage is the one each person owes. */
-const billHead = b => b.items && b.items.length > 1 ? `Facturas:\n${b.items.map(it => `${it.name}: ${plain(it.amount)}`).join('\n')}\nTotal: ${plain(b.amount)}` : `Factura: ${b.name}`;
+const billHead = b => b.items && b.items.length > 1 ? `Facturas:\n${b.items.map(it => `${it.name}: ${money(it.amount)}`).join('\n')}\nTotal: ${money(b.amount)}` : `Factura: ${b.name}\nTotal: ${money(b.amount)}`;
 function reqText(p, items) {
   const tot = items.reduce((a,[,amt]) => a + amt, 0);
   if (items.length === 1) {
     const [b] = items[0];
-    return `${billHead(b)}\nMonto por persona: $${plain(tot)}\nFecha: ${fdateEs(b.due)}\n${payLines(tot, b.name)}`;
+    return `${billHead(b)}\nMonto por persona: ${money(tot)}\nFecha: ${fdateEs(b.due)}\n${payLines(tot, b.name)}`;
   }
-  return `Facturas:\n${items.map(([b, amt]) => `${b.name}: ${plain(amt)} (${fdateEs(b.due)})`).join('\n')}\nTotal a pagar: $${plain(tot)}\n${payLines(tot, 'Facturas de la casa')}`;
+  return `Facturas:\n${items.map(([b, amt]) => `${b.name}: ${money(amt)} (${fdateEs(b.due)})`).join('\n')}\nTotal a pagar: ${money(tot)}\n${payLines(tot, 'Facturas de la casa')}`;
 }
 function smsHref(phones, msg) {
   const nums = phones.map(digits).filter(Boolean), body = encodeURIComponent(msg);
@@ -851,18 +859,20 @@ function copySync(t) {
   return ok;
 }
 async function copyText(t) {
-  if (copySync(t)) return true;
-  try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; }
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+  return copySync(t);
 }
 function selectMsg() { const t = $('#reqMsg'); if (!t || !$('#reqOv').classList.contains('on')) return; t.focus(); t.setSelectionRange(0, t.value.length); }
 async function copy(t, ok) { if (await copyText(t)) toast(ok); else { selectMsg(); toast('Copy was blocked. The message is selected: press and hold it, then tap Copy.'); } }
 /* Copy straight from the visible message box: selecting real on-screen text is what iPhone reliably copies from inside this page. */
+/* The phone's own share sheet hands Messages the text directly, so nothing gets garbled. */
+if (navigator.share) $('#reqShare').hidden = false;
+$('#reqShare').onclick = async () => { try { await navigator.share({text: $('#reqMsg').value}); toast('Sent to the share sheet.'); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\'t open. Use Copy message instead.'); } };
 $('#reqCopy').onclick = async () => {
   const t = $('#reqMsg'), txt = t.value;
-  t.focus({preventScroll: true}); t.setSelectionRange(0, txt.length);
-  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  let ok = false;
   try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {}
-  t.blur(); window.getSelection().removeAllRanges();
+  if (!ok) { t.focus({preventScroll: true}); t.setSelectionRange(0, txt.length); try { ok = document.execCommand('copy'); } catch (e) {} t.blur(); window.getSelection().removeAllRanges(); }
   if (ok) toast('Message copied. Paste it in Messages.');
   else { selectMsg(); toast('Press and hold the selected text, then tap Copy.'); }
 };
@@ -870,7 +880,7 @@ $('#reqCopy').onclick = async () => {
 function groupReq(b) {
   const sh = shares(b), un = b.who.filter(id => !b.paid[id]);
   const amts = [...new Set(un.map(id => sh[id]))], same = amts.length === 1;
-  const msg = `${billHead(b)}\n${same ? `Monto por persona: $${plain(amts[0])}` : 'Monto por persona:\n' + un.map(id => `${person(id).name}: $${plain(sh[id])}`).join('\n')}\nFecha: ${fdateEs(b.due)}\n${payLines(same ? amts[0] : 0, b.name)}`;
+  const msg = `${billHead(b)}\n${same ? `Monto por persona: ${money(amts[0])}` : 'Monto por persona:\n' + un.map(id => `${person(id).name}: ${money(sh[id])}`).join('\n')}\nFecha: ${fdateEs(b.due)}\n${payLines(same ? amts[0] : 0, b.name)}`;
   change(() => un.forEach(id => b.sent[id] = b.sent[id] || iso(today())), '');
   showReq(msg, un.map(id => person(id).phone), 'group', null);
 }
@@ -905,7 +915,7 @@ document.addEventListener('click', e => {
 $('#remindAll').onclick = () => {
   const open = S.bills.filter(b => !settled(b));
   const rows = S.people.map(p => [p, open.filter(b => b.who.includes(p.id) && !b.paid[p.id])]).filter(([,bs]) => bs.length);
-  const msg = `Facturas pendientes:\n${rows.map(([p, bs]) => `${p.name}: $${plain(bs.reduce((a,b) => a + shares(b)[p.id], 0))} (${bs.map(b => b.name).join(', ')})`).join('\n')}\n${payLines(0, 'Facturas de la casa')}`;
+  const msg = `Facturas pendientes:\n${rows.map(([p, bs]) => `${p.name}: ${money(bs.reduce((a,b) => a + shares(b)[p.id], 0))} (${bs.map(b => b.name).join(', ')})`).join('\n')}\n${payLines(0, 'Facturas de la casa')}`;
   showReq(msg, rows.map(([p]) => p.phone), 'everyone', null);
 };
 $('#q').oninput = render;
@@ -941,6 +951,74 @@ $('#copyData').onclick = async () => { try { if (!(await copyText(JSON.stringify
 $('#restore').onclick = async () => { try { await restoreFrom(JSON.parse($('#restoreBox').value)); $('#restoreBox').value = ''; $('#backupStatus').textContent = 'Restored.'; } catch (e) { $('#backupStatus').textContent = 'That doesn\'t look like a backup from this page.'; } };
 const DL = { async save({filename, data}) { const bl = data instanceof Blob ? data : new Blob([data]); const u = URL.createObjectURL(bl); const a = document.createElement('a'); a.href = u; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 6e4); return {status: 'saved'}; } };
 const fileDate = () => iso(today());
+/* ---------- automatic backups ---------- */
+const BK = 'houseBillSplit.backup';
+const bkInfo = () => { try { return JSON.parse(localStorage.getItem(BK) || '{}'); } catch (e) { return {}; } };
+const bkSave = o => { try { localStorage.setItem(BK, JSON.stringify(Object.assign(bkInfo(), o))); } catch (e) {} };
+const serverBase = () => { let u = (S.me.aiUrl || '').trim().replace(/\/+$/, ''); if (u && !/^https?:\/\//.test(u)) u = 'https://' + u; return u; };
+async function api(path, opts = {}) {
+  const r = await fetch(serverBase() + path, Object.assign({}, opts, {headers: Object.assign({'x-app-key': (S.me.aiKey || '').trim()}, opts.headers || {})}));
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.error || ('error ' + r.status)), {status: r.status}); }
+  return r;
+}
+async function snapLocal() {
+  const day = iso(today());
+  await idb('readwrite', st => st.put(JSON.stringify(S), day), 'snaps');
+  const keys = (await idb('readonly', st => st.getAllKeys(), 'snaps')).map(String).sort();
+  for (const k of keys.slice(0, Math.max(0, keys.length - 14))) await idb('readwrite', st => st.delete(k), 'snaps');
+}
+async function cloudBackup(force) {
+  if (!(S.me.aiUrl && S.me.aiKey)) return 'off';
+  if (!S.bills.length && !S.people.length) return 'empty'; // never overwrite the cloud copy with a blank new install
+  const info = bkInfo();
+  if (!force && info.cloudAt && Date.now() - info.cloudAt < 20 * 36e5) return 'skip';
+  await api('/backup/state', {method: 'PUT', headers: {'content-type': 'application/json'}, body: JSON.stringify(S)});
+  const sent = new Set(info.sentPhotos || []);
+  for (const id of photoIdsOf(S)) {
+    if (sent.has(id)) continue;
+    const bl = await idbGet(id).catch(() => null); if (!bl) continue;
+    await api('/backup/photo/' + encodeURIComponent(id), {method: 'PUT', headers: {'content-type': bl.type || 'image/jpeg'}, body: bl});
+    sent.add(id); bkSave({sentPhotos: [...sent]});
+  }
+  bkSave({cloudAt: Date.now(), cloudErr: ''}); return 'ok';
+}
+const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 6e4); return m < 2 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t).toLocaleDateString('en-US', {month: 'short', day: 'numeric'}); };
+async function drawBackups() {
+  const i = bkInfo();
+  const cloud = !(S.me.aiUrl && S.me.aiKey) ? 'Cloud: add your auto-fill server in settings to turn it on.' : i.cloudErr ? 'Cloud: not working yet (' + i.cloudErr + ').' : 'Cloud: last backup ' + ago(i.cloudAt) + '.';
+  $('#autoStatus').textContent = 'This phone: last copy ' + ago(i.localAt) + '. ' + cloud;
+  try { const keys = (await idb('readonly', st => st.getAllKeys(), 'snaps')).map(String).sort().reverse(); $('#snapPick').innerHTML = keys.length ? keys.map(k => `<option value="${esc(k)}">${esc(pd(k).toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'}))}</option>`).join('') : '<option value="">No copies yet</option>'; } catch (e) {}
+}
+async function autoBackup(force) {
+  try { await snapLocal(); bkSave({localAt: Date.now()}); } catch (e) {}
+  try { await cloudBackup(force); } catch (e) { bkSave({cloudErr: e.status === 501 ? 'cloud storage isn\'t connected in Cloudflare' : e.status === 401 ? 'wrong passcode' : e.status === 403 ? 'ALLOWED_ORIGIN mismatch' : (e.message || 'no connection')}); }
+  drawBackups();
+}
+let bkTimer = null;
+function autoBackupSoon() { clearTimeout(bkTimer); bkTimer = setTimeout(() => autoBackup(false), 8000); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoBackup(false); });
+$('#backupNow').onclick = async () => { $('#autoStatus').textContent = 'Backing up...'; await autoBackup(true); toast('Backed up'); };
+let armed = null;
+const arm = (btn, label, go) => { if (armed !== btn) { armed = btn; const old = btn.textContent; btn.textContent = label; setTimeout(() => { if (armed === btn) { armed = null; btn.textContent = old; } }, 4000); return; } armed = null; go(); };
+$('#cloudRestore').onclick = e => arm(e.currentTarget, 'Tap again to replace this phone\'s data', async () => {
+  $('#cloudRestore').textContent = 'Restore from cloud';
+  if (!(S.me.aiUrl && S.me.aiKey)) { $('#autoStatus').textContent = 'Add your auto-fill server address and passcode in settings first.'; return; }
+  $('#autoStatus').textContent = 'Restoring from cloud...';
+  try {
+    const st = await (await api('/backup/state')).json();
+    if (!st || !Array.isArray(st.bills)) throw new Error('no backup found');
+    let n = 0; for (const id of photoIdsOf(st)) { try { if (!(await idbGet(id))) { const pr = await api('/backup/photo/' + encodeURIComponent(id)); await idbPut(id, await pr.blob()); n++; } } catch (e) {} }
+    const keep = {aiUrl: S.me.aiUrl, aiKey: S.me.aiKey};
+    change(() => { S = st; fix(); Object.assign(S.me, keep); }, 'Restored from cloud');
+    await loadPhotos(); render(); drawBackups();
+  } catch (e) { $('#autoStatus').textContent = 'Cloud restore didn\'t work: ' + (e.status === 404 ? 'no cloud backup yet' : e.status === 501 ? 'cloud storage isn\'t connected in Cloudflare' : e.message); }
+});
+$('#snapRestore').onclick = e => arm(e.currentTarget, 'Tap again to restore', async () => {
+  $('#snapRestore').textContent = 'Restore this day';
+  const k = $('#snapPick').value; if (!k) return;
+  try { const st = JSON.parse(await idb('readonly', s2 => s2.get(k), 'snaps')); const keep = {aiUrl: S.me.aiUrl, aiKey: S.me.aiKey}; change(() => { S = st; fix(); Object.assign(S.me, keep); }, 'Restored the copy from ' + k); await loadPhotos(); render(); }
+  catch (err) { $('#autoStatus').textContent = 'That copy couldn\'t be read.'; }
+});
 function readAsDataURL(bl) { return new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(bl); }); }
 async function photoData(ph) {
   if (!ph) return null; if (ph.data) return ph.data;
@@ -1005,7 +1083,7 @@ render();
 restoreUI();
 setInterval(render, 18e5);
 
-loadPhotos().then(render);
+loadPhotos().then(render).then(() => autoBackup(false));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
