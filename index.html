@@ -344,6 +344,7 @@ input[type=date].in::-webkit-date-and-time-value{text-align:left;margin:0}
 <div class="shd"><span></span><h2 id="reqTitle">Remind</h2><button class="circ" data-close aria-label="Close">×</button></div>
 <textarea class="msg" id="reqMsg" rows="9" spellcheck="false" aria-label="Message to send" style="width:100%;font:inherit;color:inherit;resize:vertical;min-height:220px"></textarea>
 <p class="small" id="reqTo"></p>
+<label id="attachRow" hidden style="display:flex;gap:10px;align-items:center;margin:12px 0 0;font-weight:600"><input type="checkbox" id="attachPh" checked style="width:22px;height:22px;accent-color:var(--vio)"><span id="attachN">Attach the bill photo</span></label>
 <div class="acts"><button class="btn b-grad b-wide" id="reqShare" hidden><svg><use href="#i-msg"/></svg>Send with Messages…</button><button class="btn b-line b-wide" id="reqCopy"><svg><use href="#i-copy"/></svg>Copy message</button></div>
 <p class="small">Then open Messages, press and hold the text box, tap Paste, and send.</p>
 <div class="zl" id="smsFail" hidden></div>
@@ -401,7 +402,9 @@ const plain = c => (c/100).toFixed(2);
 const LS = 'houseBillSplit.v1';
 let S = JSON.parse($('#state').textContent);
 try { const l = JSON.parse(localStorage.getItem(LS) || 'null'); if (l && l.savedAt > S.savedAt) S = l; } catch (e) {}
-const fix = () => { S.me = Object.assign({name:'',zelle:'',apple:'',venmo:'',cashapp:'',paypal:'',cash:'',aiUrl:'',aiKey:''}, S.me); S.bills.forEach(b => { b.sent = b.sent || {}; b.w = b.w || {}; b.paid = b.paid || {}; }); };
+const fix = () => { S.me = Object.assign({name:'',zelle:'',apple:'',venmo:'',cashapp:'',paypal:'',cash:'',aiUrl:'',aiKey:''}, S.me); S.bills.forEach(b => { b.sent = b.sent || {}; b.w = b.w || {}; b.paid = b.paid || {}; });
+  /* One-time upgrade: bills made before this change assumed your share was already paid. */
+  if (!S.meTracked) { S.bills.forEach(b => { if (b.incMe && !b.paid.me) b.paid.me = {m: 'Paid', d: b.due || new Date().toISOString().slice(0, 10)}; }); S.meTracked = true; } };
 fix();
 let ART = null, canImg = false, readOnly = false, undoSnap = null, pubTimer = null, dirty = false;
 const ASSETS = { async upload(blob) { const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); await idbPut(id, blob); URLS[id] = URL.createObjectURL(blob); return {id}; } };
@@ -459,7 +462,9 @@ function shares(b) {
   return out;
 }
 const owedOn = b => { const sh = shares(b); return b.who.filter(id => !b.paid[id]).reduce((a,id) => a + (sh[id] || 0), 0); };
-const settled = b => b.who.length > 0 && b.who.every(id => b.paid[id]);
+const parts = b => (b.incMe ? ['me'] : []).concat(b.who);
+const settled = b => parts(b).length > 0 && parts(b).every(id => b.paid[id]);
+const meOwes = b => b.incMe && !b.paid.me;
 const isLate = b => !settled(b) && daysLeft(b.due) < 0;
 function dueTag(b) {
   if (settled(b)) return '<span class="due done">All paid</span>';
@@ -508,9 +513,9 @@ function render() {
     const sh = shares(b), st = settled(b), paidN = b.who.filter(id => b.paid[id]).length;
     const tot = b.who.reduce((a,id) => a + (sh[id]||0), 0) || 1, inAmt = b.who.filter(id => b.paid[id]).reduce((a,id) => a + (sh[id]||0), 0);
     return `<button class="bill${isLate(b) ? ' late' : ''}" data-act="open" data-b="${b.id}">
-<div class="btop"><span class="ic"><svg><use href="#i-${esc(b.cat)}"/></svg></span><div><h3>${esc(b.name)}</h3><div class="bmeta">${b.items && b.items.length > 1 ? b.items.length + ' bills · ' : ''}${fdate(b.due)} · ${b.who.length + (b.incMe ? 1 : 0)} people · you paid ${money(b.amount)}</div></div>${dueTag(b)}</div>
+<div class="btop"><span class="ic"><svg><use href="#i-${esc(b.cat)}"/></svg></span><div><h3>${esc(b.name)}</h3><div class="bmeta">${b.items && b.items.length > 1 ? b.items.length + ' bills · ' : ''}${fdate(b.due)} · ${b.who.length + (b.incMe ? 1 : 0)} people · total ${money(b.amount)}</div></div>${dueTag(b)}</div>
 ${st ? `<div class="done-card"><span class="tick"><svg><use href="#i-check"/></svg></span><b>Everyone's paid.</b><span style="margin-left:auto;display:flex;gap:2px">${b.who.map(id => av(id)).join('')}</span></div>` :
-`<div class="bmid"><div><div class="owe">Owed ${money(tot - inAmt)}</div><div class="cnt">${paidN} of ${b.who.length} paid</div></div><span style="display:flex;gap:4px">${b.who.map(id => av(id, b.paid[id] ? 'paid' : '')).join('')}</span></div><div class="bar"><i style="width:${(inAmt/tot*100).toFixed(1)}%"></i></div>`}
+`<div class="bmid"><div><div class="owe">Owed ${money(tot - inAmt)}</div><div class="cnt">${paidN} of ${b.who.length} paid${meOwes(b) ? ` · <span style="color:var(--amber)">your share ${money(sh.me || 0)} unpaid</span>` : ''}</div></div><span style="display:flex;gap:4px">${b.who.map(id => av(id, b.paid[id] ? 'paid' : '')).join('')}</span></div><div class="bar"><i style="width:${(inAmt/tot*100).toFixed(1)}%"></i></div>`}
 </button>`;
   };
   const openL = open.filter(match).sort((a,b) => a.due.localeCompare(b.due));
@@ -537,7 +542,7 @@ function drawDetail() {
   const sh = shares(b), un = b.who.filter(id => !b.paid[id]), pdn = b.who.filter(id => b.paid[id]);
   const inAmt = pdn.reduce((a,id) => a + (sh[id]||0), 0), tot = b.who.reduce((a,id) => a + (sh[id]||0), 0) || 1;
   $('#detTitle').textContent = b.name;
-  $('#detMeta').textContent = `${fdate(b.due)} · ${b.who.length + (b.incMe ? 1 : 0)} people · you paid ${money(b.amount)}`;
+  $('#detMeta').textContent = `${fdate(b.due)} · ${b.who.length + (b.incMe ? 1 : 0)} people · total ${money(b.amount)}`;
   const url = photoUrl(b.photo);
   const methods = ['Apple Pay','Zelle','Cash'].concat(S.me.venmo ? ['Venmo'] : [], S.me.cashapp ? ['Cash App'] : [], S.me.paypal ? ['PayPal'] : []);
   const late = isLate(b), dl = daysLeft(b.due);
@@ -547,12 +552,14 @@ function drawDetail() {
 <div class="prog"><span class="bar"><i style="width:${(inAmt/tot*100).toFixed(1)}%"></i></span>${pdn.length} of ${b.who.length} paid · ${money(inAmt)} in · ${dueTag(b)}</div>
 ${b.notes ? `<div class="note">${esc(b.notes)}</div>` : ''}
 ${b.items && b.items.length > 1 ? `<div class="lines">${b.items.map(it => { const u = photoUrl(it.photo); return `<div class="line">${u ? `<img src="${esc(u)}" alt="Photo of ${esc(it.name)}" data-act="viewItem" data-b="${b.id}" data-i="${it.id}">` : `<span class="ic"><svg><use href="#i-${esc(it.cat)}"/></svg></span>`}<div><b>${esc(it.name)}</b><div class="small">${esc(catName(it.cat))}${it.due ? ' · due ' + fdate(it.due) : ''}</div></div><span class="amt">${money(it.amount)}</span></div>`; }).join('')}</div>` : url ? `<img class="thumb" src="${esc(url)}" alt="Photo of ${esc(b.name)}" data-act="view" data-b="${b.id}">` : ''}
+${meOwes(b) ? `<div class="sec"><span class="cap">Your share</span></div><div class="who">${av('me','lg')}<div><div class="t"><b>You</b> still need to pay</div><div class="amb">${money(sh.me||0)}</div><div class="s">Your part of the ${money(b.amount)} bill</div></div><button class="rem solid" data-act="pick" data-p="me">Paid</button>
+${pickFor === 'me' ? `<div class="methods"><span class="small" style="width:100%">How did you pay?</span>${['Card','Bank','Apple Pay','Zelle','Cash'].map(m => `<button class="mth" data-act="pay" data-m="${m}" data-b="${b.id}" data-p="me">${m}</button>`).join('')}</div>` : ''}</div>` : ''}
 ${un.length ? `<div class="sec"><span class="cap">Owes you · ${un.length}</span>${un.length > 1 ? `<button class="link" data-act="group" data-b="${b.id}">Remind all</button>` : ''}</div>` : ''}
 ${un.map(id => `<div class="who">${av(id,'lg')}<div><div class="t"><b>${esc(person(id).name)}</b> owes you</div><div class="amb">${money(sh[id]||0)}</div><div class="s">${late ? `${-dl} day${dl === -1 ? '' : 's'} late` : b.sent[id] ? 'Request sent ' + fdate(b.sent[id]) : 'Hasn\'t paid yet'}</div></div><div style="display:grid;gap:6px"><button class="rem" data-act="req" data-b="${b.id}" data-p="${id}">Remind</button><button class="rem solid" data-act="pick" data-p="${id}">Paid</button></div>
 ${pickFor === id ? `<div class="methods"><span class="small" style="width:100%">How did ${esc(person(id).name)} pay?</span>${methods.map(m => `<button class="mth" data-act="pay" data-m="${m}" data-b="${b.id}" data-p="${id}">${m}</button>`).join('')}</div>` : ''}</div>`).join('')}
-${pdn.length ? `<div class="sec"><span class="cap">Paid · ${pdn.length}</span></div>` : ''}
+${pdn.length || (b.incMe && b.paid.me) ? `<div class="sec"><span class="cap">Paid · ${pdn.length + (b.incMe && b.paid.me ? 1 : 0)}</span></div>` : ''}
 ${pdn.map(id => `<div class="who">${av(id,'lg')}<div><div class="t"><b>${esc(person(id).name)}</b> paid you <span class="cy">${money(sh[id]||0)}</span></div><div class="s">${esc(b.paid[id].m)} · marked by you · ${fdate(b.paid[id].d)}</div></div><button class="rem" data-act="unpay" data-b="${b.id}" data-p="${id}" aria-label="Undo ${esc(person(id).name)}'s payment">Undo</button></div>`).join('')}
-${b.incMe ? `<div class="who">${av('me','lg')}<div class="t">You covered the bill · your share ${money(sh.me||0)}</div><span></span></div>` : ''}
+${b.incMe && b.paid.me ? `<div class="who">${av('me','lg')}<div><div class="t"><b>You</b> paid your share <span class="cy">${money(sh.me||0)}</span></div><div class="s">${esc(b.paid.me.m)} · ${fdate(b.paid.me.d)}</div></div><button class="rem" data-act="unpay" data-b="${b.id}" data-p="me" aria-label="Undo your payment">Undo</button></div>` : ''}
 <div class="acts" style="margin-top:22px"><button class="btn b-danger b-wide" data-act="del" data-b="${b.id}">${delArm === b.id ? 'Tap again to delete for good' : 'Delete this bill'}</button></div>
 <div class="acts">${settled(b) && b.rec && !b.nextMade ? `<button class="btn b-grad b-wide" data-act="next" data-b="${b.id}">Start next month's bill</button>` : ''}${un.length ? `<button class="btn b-line" data-act="sendPage" data-b="${b.id}">Send requests</button>` : ''}</div>`;
 }
@@ -714,7 +721,7 @@ $('#st2').addEventListener('change', calcSum);
 $('#to3').onclick = () => {
   if (!calcSum()) return;
   const isNew = ed.isNew; delete ed.isNew;
-  Object.keys(ed.paid).forEach(id => { if (!ed.who.includes(id)) delete ed.paid[id]; });
+  Object.keys(ed.paid).forEach(id => { if (id === 'me' ? !ed.incMe : !ed.who.includes(id)) delete ed.paid[id]; });
   const copy = JSON.parse(JSON.stringify(ed)); if (copy.items.length < 2) delete copy.items;
   change(() => { if (isNew) S.bills.push(copy); else S.bills = S.bills.map(b => b.id === copy.id ? copy : b); }, isNew ? 'Bill saved' : 'Bill updated');
   goStep(3);
@@ -833,8 +840,10 @@ async function openSms(phones, msg, label) {
   toast(copied ? 'Message copied. In Messages, press and hold the text box and tap Paste.' : 'Copy the message first, then paste it in Messages.');
 }
 let curReq = null;
-function showReq(msg, phones, label, zelle) {
-  curReq = {msg, phones, label}; $('#smsFail').hidden = true;
+function showReq(msg, phones, label, zelle, bills = []) {
+  curReq = {msg, phones, label, bills};
+  const nPh = bills.reduce((a, b) => a + itemsOf(b).filter(it => it.photo && it.photo.id).length, 0);
+  $('#attachRow').hidden = !(navigator.share && nPh); $('#attachN').textContent = nPh === 1 ? 'Attach the bill photo' : `Attach the ${nPh} bill photos`; $('#smsFail').hidden = true;
   $('#reqMsg').value = msg; requestAnimationFrame(() => { const t = $('#reqMsg'); t.style.height = 'auto'; t.style.height = Math.max(220, t.scrollHeight + 4) + 'px'; });
   const nums = phones.filter(Boolean);
   $('#reqTo').textContent = nums.length ? 'To ' + label + ': ' + nums.join(', ') : 'No phone number saved. Copy the message and send it yourself.';
@@ -867,7 +876,24 @@ async function copy(t, ok) { if (await copyText(t)) toast(ok); else { selectMsg(
 /* Copy straight from the visible message box: selecting real on-screen text is what iPhone reliably copies from inside this page. */
 /* The phone's own share sheet hands Messages the text directly, so nothing gets garbled. */
 if (navigator.share) $('#reqShare').hidden = false;
-$('#reqShare').onclick = async () => { try { await navigator.share({text: $('#reqMsg').value}); toast('Sent to the share sheet.'); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\'t open. Use Copy message instead.'); } };
+async function billFiles(bills) {
+  const out = [];
+  for (const b of bills) for (const it of itemsOf(b)) {
+    if (!(it.photo && it.photo.id)) continue;
+    try { const bl = await idbGet(it.photo.id); if (bl) out.push(new File([bl], (it.name || b.name || 'bill').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') + '.jpg', {type: bl.type || 'image/jpeg'})); } catch (e) {}
+  }
+  return out;
+}
+$('#reqShare').onclick = async () => {
+  const text = $('#reqMsg').value;
+  let data = {text};
+  if (!$('#attachRow').hidden && $('#attachPh').checked && curReq) {
+    const files = await billFiles(curReq.bills || []);
+    if (files.length && (!navigator.canShare || navigator.canShare({files, text}))) data = {text, files};
+  }
+  try { await navigator.clipboard.writeText(text); } catch (e) {} /* backup: if an app drops the text, just paste it */
+  try { await navigator.share(data); } catch (e) { if (e && e.name !== 'AbortError') toast('Sharing didn\'t open. Use Copy message instead.'); }
+};
 $('#reqCopy').onclick = async () => {
   const t = $('#reqMsg'), txt = t.value;
   let ok = false;
@@ -882,7 +908,7 @@ function groupReq(b) {
   const amts = [...new Set(un.map(id => sh[id]))], same = amts.length === 1;
   const msg = `${billHead(b)}\n${same ? `Monto por persona: ${money(amts[0])}` : 'Monto por persona:\n' + un.map(id => `${person(id).name}: ${money(sh[id])}`).join('\n')}\nFecha: ${fdateEs(b.due)}\n${payLines(same ? amts[0] : 0, b.name)}`;
   change(() => un.forEach(id => b.sent[id] = b.sent[id] || iso(today())), '');
-  showReq(msg, un.map(id => person(id).phone), 'group', null);
+  showReq(msg, un.map(id => person(id).phone), 'group', null, [b]);
 }
 
 document.addEventListener('click', e => {
@@ -894,12 +920,12 @@ document.addEventListener('click', e => {
     delArm = null; const id = b.id, nm = b.name; hide($('#detOv')); change(() => { S.bills = S.bills.filter(x => x.id !== id); }, `${nm} deleted`);
   }
   else if (act === 'pick') { pickFor = pickFor === pid ? null : pid; drawDetail(); }
-  else if (act === 'pay') { pickFor = null; change(() => { b.paid[pid] = {m: t.dataset.m, d: iso(today())}; }, settled(b) || b.who.every(id => id === pid || b.paid[id]) ? 'Everyone\'s paid.' : `${person(pid).name} paid by ${t.dataset.m}`); }
+  else if (act === 'pay') { pickFor = null; change(() => { b.paid[pid] = {m: t.dataset.m, d: iso(today())}; }, settled(b) || parts(b).every(id => id === pid || b.paid[id]) ? 'Everyone\'s paid.' : pid === 'me' ? 'Your share marked paid' : `${person(pid).name} paid by ${t.dataset.m}`); }
   else if (act === 'unpay') change(() => { delete b.paid[pid]; }, 'Marked unpaid');
-  else if (act === 'req') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); showReq(reqText(p, [[b, amt]]), [p.phone], p.name, {name: p.name, phone: p.phone, amt}); }
-  else if (act === 'reqAll') { const p = person(pid); const items = S.bills.filter(x => !settled(x) && x.who.includes(pid) && !x.paid[pid]).map(x => [x, shares(x)[pid]]); if (!items.length) return; const amt = items.reduce((a,[,v]) => a + v, 0); change(() => items.forEach(([x]) => x.sent[pid] = iso(today())), ''); showReq(reqText(p, items), [p.phone], p.name, {name: p.name, phone: p.phone, amt}); }
+  else if (act === 'req') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); showReq(reqText(p, [[b, amt]]), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
+  else if (act === 'reqAll') { const p = person(pid); const items = S.bills.filter(x => !settled(x) && x.who.includes(pid) && !x.paid[pid]).map(x => [x, shares(x)[pid]]); if (!items.length) return; const amt = items.reduce((a,[,v]) => a + v, 0); change(() => items.forEach(([x]) => x.sent[pid] = iso(today())), ''); showReq(reqText(p, items), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, items.map(([x]) => x)); }
   else if (act === 'group') groupReq(b);
-  else if (act === 'sent') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); setTimeout(drawSend, 50); showReq(reqText(p, [[b, amt]]), [p.phone], p.name, {name: p.name, phone: p.phone, amt}); }
+  else if (act === 'sent') { const p = person(pid), amt = shares(b)[pid]; change(() => { b.sent[pid] = iso(today()); }, ''); setTimeout(drawSend, 50); showReq(reqText(p, [[b, amt]]), [p.phone], p.name, {name: p.name, phone: p.phone, amt}, [b]); }
   else if (act === 'sendPage') { hide($('#detOv')); openEditor(b, 3); }
   else if (act === 'viewItem') { const it = (b.items || []).find(x => x.id === t.dataset.i); if (it) { $('#viewImg').src = photoUrl(it.photo); $('#viewTitle').textContent = it.name; show('#viewOv'); } }
   else if (act === 'view') { $('#viewImg').src = photoUrl(b.photo); $('#viewTitle').textContent = b.name; show('#viewOv'); }
@@ -916,7 +942,7 @@ $('#remindAll').onclick = () => {
   const open = S.bills.filter(b => !settled(b));
   const rows = S.people.map(p => [p, open.filter(b => b.who.includes(p.id) && !b.paid[p.id])]).filter(([,bs]) => bs.length);
   const msg = `Facturas pendientes:\n${rows.map(([p, bs]) => `${p.name}: ${money(bs.reduce((a,b) => a + shares(b)[p.id], 0))} (${bs.map(b => b.name).join(', ')})`).join('\n')}\n${payLines(0, 'Facturas de la casa')}`;
-  showReq(msg, rows.map(([p]) => p.phone), 'everyone', null);
+  showReq(msg, rows.map(([p]) => p.phone), 'everyone', null, open.filter(b => rows.some(([, bs]) => bs.includes(b))));
 };
 $('#q').oninput = render;
 $('#hg').onclick = e => { const b = e.target.closest('button'); if (!b) return; histG = b.dataset.g; $$('#hg button').forEach(x => x.setAttribute('aria-pressed', x === b)); render(); };
@@ -1046,7 +1072,7 @@ $('#saveArchive').onclick = async () => {
     const months = []; bs.forEach(b => { const m = b.due.slice(0,7); let g = months.find(x => x[0] === m); if (!g) months.push(g = [m, []]); g[1].push(b); });
     return `<section><h2>${esc(catName(c))} <small>${bs.length} bill${bs.length === 1 ? '' : 's'} · ${money(bs.reduce((a,b) => a + b.amount, 0))}</small></h2>` + months.map(([m, ms]) => `<h3>${esc(monthName(m + '-01'))}</h3>` + ms.map(b => {
       const sh = shares(b);
-      const ppl = (b.incMe ? ['me'] : []).concat(b.who).map(id => `<li>${esc(person(id).name)}: ${money(sh[id] || 0)} ${id === 'me' ? '(your share)' : b.paid[id] ? '· paid by ' + esc(b.paid[id].m) + ' on ' + fdate(b.paid[id].d) : '· not paid'}</li>`).join('');
+      const ppl = (b.incMe ? ['me'] : []).concat(b.who).map(id => `<li>${esc(person(id).name)}: ${money(sh[id] || 0)} ${id === 'me' ? '(your share' + (b.paid.me ? ', paid)' : ', not paid)') : b.paid[id] ? '· paid by ' + esc(b.paid[id].m) + ' on ' + fdate(b.paid[id].d) : '· not paid'}</li>`).join('');
       const imgs = (b.items && b.items.length ? b.items.map(it => [it.name, photos[b.id + '#' + it.id]]) : [[b.name, photos[b.id]]]).filter(([,d]) => d && /^data:image\/[a-z+]+;base64,/.test(d));
       const lines = b.items && b.items.length > 1 ? `<p>${b.items.map(it => esc(it.name) + ' ' + money(it.amount) + (it.due ? ' (due ' + fdate(it.due) + ')' : '')).join(' · ')}</p>` : '';
       return `<article><div><h4>${esc(b.name)}</h4>${lines}<p><b>${money(b.amount)}</b> · pay back by ${fdate(b.due)}, ${pd(b.due).getFullYear()} · ${settled(b) ? 'Settled' : 'Open'}</p>${b.notes ? `<p>${esc(b.notes)}</p>` : ''}<ul>${ppl}</ul></div><div>${imgs.length ? imgs.map(([n, d]) => `<img src="${d}" alt="${esc(n)} bill">`).join('') : '<p class="np">No photo</p>'}</div></article>`;
